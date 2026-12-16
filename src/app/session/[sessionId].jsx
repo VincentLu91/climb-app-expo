@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -80,6 +81,21 @@ export default function SessionScreen() {
   const [isDeletingSession, setIsDeletingSession] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const isDeletingRef = useRef(false);
+  const threadRef = useRef(null);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+
+  useEffect(() => {
+    const show = Keyboard.addListener("keyboardDidShow", () => {
+      setKeyboardOpen(true);
+    });
+    const hide = Keyboard.addListener("keyboardDidHide", () => {
+      setKeyboardOpen(false);
+    });
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
 
   useEffect(() => {
     async function loadSession() {
@@ -99,6 +115,12 @@ export default function SessionScreen() {
 
     loadSession();
   }, [user?.id, sessionId]);
+
+  function revealLatestMessage() {
+    if (keyboardOpen) {
+      threadRef.current?.scrollToEnd({ animated: false });
+    }
+  }
 
   async function pickAttachment() {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -411,11 +433,14 @@ export default function SessionScreen() {
         <View style={styles.topBarSpacer} />
       </View>
 
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-      >
+      <KeyboardAvoidingView style={styles.flex} behavior="padding">
         <ScrollView
+          ref={threadRef}
+          style={styles.flex}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="none"
+          onLayout={revealLatestMessage}
+          onContentSizeChange={revealLatestMessage}
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
         >
@@ -620,7 +645,7 @@ export default function SessionScreen() {
             {selectedAttachment ? (
               <View style={styles.attachmentPreview}>
                 <View style={styles.attachmentPreviewInfo}>
-                  <Text style={styles.attachmentPreviewText}>
+                  <Text style={styles.attachmentPreviewText} numberOfLines={1}>
                     {selectedAttachment.fileName ??
                       (selectedAttachmentIsVideo
                         ? "Video selected"
@@ -677,38 +702,42 @@ export default function SessionScreen() {
               </Pressable>
             </View>
 
-            <Text style={styles.mediaCostHint}>
-              Photo analysis · 1 credit&nbsp;&nbsp;·&nbsp;&nbsp;Video attempt ·
-              2 credits
-            </Text>
+            {!keyboardOpen ? (
+              <>
+                <Text style={styles.mediaCostHint}>
+                  Photo analysis · 1 credit&nbsp;&nbsp;·&nbsp;&nbsp;Video
+                  attempt · 2 credits
+                </Text>
 
-            <Pressable
-              style={({ pressed }) => [
-                styles.secondaryActionButton,
-                pressed && styles.secondaryActionButtonPressed,
-              ]}
-              onPress={() => router.push("/capture")}
-            >
-              <Text style={styles.secondaryActionText}>
-                Start a different problem
-              </Text>
-            </Pressable>
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.secondaryActionButton,
+                    pressed && styles.secondaryActionButtonPressed,
+                  ]}
+                  onPress={() => router.push("/capture")}
+                >
+                  <Text style={styles.secondaryActionText}>
+                    Start a different problem
+                  </Text>
+                </Pressable>
 
-            <Pressable
-              style={({ pressed }) => [
-                styles.finishButton,
-                pressed && styles.finishButtonPressed,
-                finishingSession && styles.finishButtonDisabled,
-              ]}
-              onPress={finishCurrentSession}
-              disabled={finishingSession}
-            >
-              <Text style={styles.finishButtonText}>
-                {finishingSession
-                  ? "Finishing session..."
-                  : "Finish problem · 1 credit"}
-              </Text>
-            </Pressable>
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.finishButton,
+                    pressed && styles.finishButtonPressed,
+                    finishingSession && styles.finishButtonDisabled,
+                  ]}
+                  onPress={finishCurrentSession}
+                  disabled={finishingSession}
+                >
+                  <Text style={styles.finishButtonText}>
+                    {finishingSession
+                      ? "Finishing session..."
+                      : "Finish problem · 1 credit"}
+                  </Text>
+                </Pressable>
+              </>
+            ) : null}
           </View>
         ) : null}
 
@@ -1143,6 +1172,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
   },
   attachmentPreviewInfo: {
+    flex: 1,
     gap: 2,
   },
   attachmentPreviewText: {

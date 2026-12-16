@@ -1,5 +1,5 @@
 //import * as Linking from "expo-linking";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   Alert,
   KeyboardAvoidingView,
@@ -17,9 +17,24 @@ import { supabase } from "../lib/supabase";
 import { colors, fonts, radii, spacing } from "../theme/tokens";
 
 export default function LoginScreen() {
+  const formRef = useRef(null);
+  const passwordRef = useRef(null);
+  const panelTop = useRef(0);
+  const viewportHeight = useRef(0);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+
+  function handleFormLayout({ nativeEvent: { layout } }) {
+    // Reveal the form after the keyboard reduces the scrollable viewport.
+    if (layout.height < viewportHeight.current) {
+      formRef.current?.scrollTo({
+        y: Math.max(0, panelTop.current - spacing.sm),
+        animated: true,
+      });
+    }
+    viewportHeight.current = layout.height;
+  }
 
   async function handleLogin() {
     setLoading(true);
@@ -61,11 +76,12 @@ export default function LoginScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-      >
+      <KeyboardAvoidingView style={styles.flex} behavior="padding">
         <ScrollView
+          ref={formRef}
+          style={styles.flex}
+          onLayout={handleFormLayout}
+          keyboardDismissMode="on-drag"
           contentContainerStyle={styles.container}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
@@ -88,7 +104,12 @@ export default function LoginScreen() {
             </Text>
           </View>
 
-          <View style={styles.panel}>
+          <View
+            style={styles.panel}
+            onLayout={({ nativeEvent: { layout } }) => {
+              panelTop.current = layout.y;
+            }}
+          >
             <Text style={styles.panelEyebrow}>WELCOME BACK</Text>
             <Text style={styles.panelHeading}>Log in to your coach</Text>
 
@@ -100,6 +121,9 @@ export default function LoginScreen() {
                 placeholderTextColor={colors.muted}
                 autoCapitalize="none"
                 keyboardType="email-address"
+                returnKeyType="next"
+                submitBehavior="submit"
+                onSubmitEditing={() => passwordRef.current?.focus()}
                 value={email}
                 onChangeText={setEmail}
               />
@@ -111,7 +135,9 @@ export default function LoginScreen() {
                 style={styles.input}
                 placeholder="••••••••"
                 placeholderTextColor={colors.muted}
+                ref={passwordRef}
                 secureTextEntry
+                returnKeyType="done"
                 value={password}
                 onChangeText={setPassword}
               />

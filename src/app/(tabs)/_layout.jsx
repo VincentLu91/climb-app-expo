@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { router, Tabs } from "expo-router";
 import { useEffect } from "react";
 
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuth } from "../../context/AuthContext";
 import { getProfile } from "../../lib/profile";
 import { colors, fonts } from "../../theme/tokens";
@@ -21,6 +22,7 @@ function TabBarIcon({ routeName, focused, color, size }) {
 
 export default function TabsLayout() {
   const { user } = useAuth();
+  const insets = useSafeAreaInsets();
 
   useEffect(() => {
     async function checkOnboarding() {
@@ -49,9 +51,9 @@ export default function TabsLayout() {
           backgroundColor: colors.panel,
           borderTopWidth: 1,
           borderTopColor: colors.line,
-          height: 84,
-          paddingTop: 10,
-          paddingBottom: 28,
+          height: 64 + insets.bottom,
+          paddingTop: 8,
+          paddingBottom: 8 + insets.bottom,
         },
         tabBarLabelStyle: {
           fontFamily: fonts.monoMedium,
