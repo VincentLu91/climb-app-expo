@@ -39,6 +39,7 @@ export async function analyzeClimbingAttempt({
     method: "POST",
     body: JSON.stringify({
       videoUrl: signedUrl,
+      sessionId,
       attemptNumber,
       previousAnalysisText,
       previousSessionFocus,

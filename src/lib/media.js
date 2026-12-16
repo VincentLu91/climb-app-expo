@@ -5,6 +5,17 @@ function safeFileName(name) {
   return (name || "climbing-attempt.mp4").replace(/[^a-zA-Z0-9._-]/g, "-");
 }
 
+async function createSession(userId) {
+  const { data, error } = await supabase
+    .from("coaching_sessions")
+    .insert({ user_id: userId })
+    .select("id")
+    .single();
+
+  if (error) throw error;
+  return data.id;
+}
+
 export async function uploadClimbingAttempt({
   userId,
   video,
@@ -91,19 +102,7 @@ export async function uploadClimbingAttempt({
   }
 
   if (!activeSessionId) {
-    const { data: session, error: sessionError } = await supabase
-      .from("coaching_sessions")
-      .insert({
-        user_id: userId,
-      })
-      .select("id")
-      .single();
-
-    if (sessionError) {
-      throw sessionError;
-    }
-
-    activeSessionId = session.id;
+    activeSessionId = await createSession(userId);
     createdNewSession = true;
   }
 
@@ -204,13 +203,15 @@ export async function uploadClimbingPhoto({
     throw storageError;
   }
 
+  // A photo can start a problem, but only videos count as attempts.
+  const activeSessionId = sessionId || (await createSession(userId));
   const { data: upload, error: uploadError } = await supabase
     .from("uploads")
     .insert({
       user_id: userId,
       media_path: filePath,
       media_type: "image",
-      coaching_session_id: sessionId,
+      coaching_session_id: activeSessionId,
     })
     .select("id")
     .single();
@@ -232,18 +233,16 @@ export async function uploadClimbingPhoto({
     throw analysisError;
   }
 
-  if (sessionId) {
-    const { error: chatError } = await supabase.from("chat_history").insert({
-      user_id: userId,
-      coaching_session_id: sessionId,
-      upload_id: upload.id,
-      message: messageText.trim() || "Wall/problem photo",
-      sender: "User",
-    });
+  const { error: chatError } = await supabase.from("chat_history").insert({
+    user_id: userId,
+    coaching_session_id: activeSessionId,
+    upload_id: upload.id,
+    message: messageText.trim() || "Wall/problem photo",
+    sender: "User",
+  });
 
-    if (chatError) {
-      throw chatError;
-    }
+  if (chatError) {
+    throw chatError;
   }
 
   const { data: signedUrlData, error: signedUrlError } = await supabase.storage
@@ -254,7 +253,14 @@ export async function uploadClimbingPhoto({
     throw signedUrlError;
   }
 
+  if (!sessionId) {
+    capturePostHogEvent("climbing_session_started", {
+      session_id: activeSessionId,
+    });
+  }
+
   return {
+    sessionId: activeSessionId,
     uploadId: upload.id,
     analysisId: analysis.id,
     filePath,

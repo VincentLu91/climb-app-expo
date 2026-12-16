@@ -63,9 +63,12 @@ export default function CaptureScreen() {
 
   const params = useLocalSearchParams();
 
-  const sessionId = Array.isArray(params.sessionId)
-    ? params.sessionId[0]
-    : params.sessionId ?? null;
+  const [photoSessionId, setPhotoSessionId] = useState(null);
+  const sessionId = photoSessionId ?? (
+    Array.isArray(params.sessionId) ? params.sessionId[0] : params.sessionId
+  ) ?? null;
+  const busy = uploading || analyzingPhoto;
+  const submitting = useRef(false);
 
   async function pickVideo() {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -112,10 +115,11 @@ export default function CaptureScreen() {
   }
 
   async function analyzePhoto() {
-    if (!selectedPhoto?.uri || analyzingPhoto) {
+    if (!selectedPhoto?.uri || submitting.current) {
       return;
     }
 
+    submitting.current = true;
     setAnalyzingPhoto(true);
 
     try {
@@ -125,13 +129,15 @@ export default function CaptureScreen() {
         sessionId,
       });
 
+      setPhotoSessionId(uploadResult.sessionId);
       const analysisResult = await analyzeClimbingPhoto({
         userId: user.id,
-        sessionId,
+        sessionId: uploadResult.sessionId,
         analysisId: uploadResult.analysisId,
         imageUrl: uploadResult.signedUrl,
       });
 
+      setSelectedPhoto(null);
       Alert.alert(
         "Photo analysis complete",
         analysisResult.analysisText ?? "Your wall photo was analyzed.",
@@ -150,6 +156,7 @@ export default function CaptureScreen() {
         error?.message ?? "Could not analyze wall photo.",
       );
     } finally {
+      submitting.current = false;
       setAnalyzingPhoto(false);
     }
   }
@@ -173,10 +180,11 @@ export default function CaptureScreen() {
   }
 
   async function uploadAttempt() {
-    if (!selectedVideo?.uri || uploading) {
+    if (!selectedVideo?.uri || submitting.current) {
       return;
     }
 
+    submitting.current = true;
     setUploading(true);
 
     let uploadResult = null;
@@ -243,6 +251,7 @@ export default function CaptureScreen() {
           : undefined,
       );
     } finally {
+      submitting.current = false;
       setUploading(false);
     }
   }
@@ -338,6 +347,7 @@ export default function CaptureScreen() {
       <View style={styles.topBar}>
         <Pressable
           style={styles.backButton}
+          disabled={busy}
           onPress={() =>
             sessionId ? router.replace(`/session/${sessionId}`) : router.back()
           }
@@ -362,8 +372,8 @@ export default function CaptureScreen() {
           <Text style={styles.eyebrow}>START A SESSION</Text>
           <Text style={styles.headline}>Show your coach the problem.</Text>
           <Text style={styles.supportingCopy}>
-            Add a wall or problem photo for context, then record or select an
-            attempt so your coach can analyze your movement.
+            Record or choose an attempt. You can also analyze a wall photo
+            first to save it with this problem.
           </Text>
         </View>
 
@@ -386,7 +396,9 @@ export default function CaptureScreen() {
           </View>
 
           <Text style={styles.cardDescription}>
-            Gives your coach wall and route context before your attempt.
+            {photoSessionId
+              ? "Photo saved. Your next video will join this session."
+              : "Optional. Analyze a photo to save it with this problem."}
           </Text>
 
           {selectedPhoto?.uri ? (
@@ -405,7 +417,7 @@ export default function CaptureScreen() {
                     pressed && styles.secondaryButtonPressed,
                   ]}
                   onPress={pickPhoto}
-                  disabled={analyzingPhoto}
+                  disabled={busy}
                 >
                   <Text style={styles.secondaryButtonText}>Replace</Text>
                 </Pressable>
@@ -417,7 +429,7 @@ export default function CaptureScreen() {
                     pressed && styles.secondaryButtonPressed,
                   ]}
                   onPress={() => setSelectedPhoto(null)}
-                  disabled={analyzingPhoto}
+                  disabled={busy}
                 >
                   <Text style={styles.secondaryButtonText}>Remove</Text>
                 </Pressable>
@@ -427,10 +439,10 @@ export default function CaptureScreen() {
                 style={({ pressed }) => [
                   styles.primaryButton,
                   pressed && styles.primaryButtonPressed,
-                  analyzingPhoto && styles.primaryButtonDisabled,
+                  busy && styles.primaryButtonDisabled,
                 ]}
                 onPress={analyzePhoto}
-                disabled={analyzingPhoto}
+                disabled={busy}
               >
                 <Text style={styles.primaryButtonText}>
                   {analyzingPhoto ? "Analyzing photo..." : "Analyze wall photo"}
@@ -445,6 +457,7 @@ export default function CaptureScreen() {
                 pressed && styles.secondaryButtonPressed,
               ]}
               onPress={pickPhoto}
+              disabled={busy}
             >
               <Text style={styles.secondaryButtonText}>Choose wall photo</Text>
             </Pressable>
@@ -485,7 +498,7 @@ export default function CaptureScreen() {
                     pressed && styles.secondaryButtonPressed,
                   ]}
                   onPress={pickVideo}
-                  disabled={uploading}
+                  disabled={busy}
                 >
                   <Text style={styles.secondaryButtonText}>Replace</Text>
                 </Pressable>
@@ -497,7 +510,7 @@ export default function CaptureScreen() {
                     pressed && styles.secondaryButtonPressed,
                   ]}
                   onPress={() => setSelectedVideo(null)}
-                  disabled={uploading}
+                  disabled={busy}
                 >
                   <Text style={styles.secondaryButtonText}>Remove</Text>
                 </Pressable>
@@ -507,10 +520,10 @@ export default function CaptureScreen() {
                 style={({ pressed }) => [
                   styles.primaryButton,
                   pressed && styles.primaryButtonPressed,
-                  uploading && styles.primaryButtonDisabled,
+                  busy && styles.primaryButtonDisabled,
                 ]}
                 onPress={uploadAttempt}
-                disabled={uploading}
+                disabled={busy}
               >
                 <Text style={styles.primaryButtonText}>
                   {uploading ? "Analyzing..." : "Analyze attempt"}
@@ -526,6 +539,7 @@ export default function CaptureScreen() {
                   pressed && styles.secondaryButtonPressed,
                 ]}
                 onPress={openCamera}
+                disabled={busy}
               >
                 <Ionicons
                   name="videocam"
@@ -543,6 +557,7 @@ export default function CaptureScreen() {
                   pressed && styles.secondaryButtonPressed,
                 ]}
                 onPress={pickVideo}
+                disabled={busy}
               >
                 <Ionicons
                   name="albums-outline"

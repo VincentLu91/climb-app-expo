@@ -6,6 +6,7 @@ import { useVideoPlayer, VideoView } from "expo-video";
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   Image,
   Keyboard,
   KeyboardAvoidingView,
@@ -69,7 +70,8 @@ export default function SessionScreen() {
 
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [errorMessage, setErrorMessage] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [reload, setReload] = useState(0);
   const [chatText, setChatText] = useState("");
   const [selectedAttachment, setSelectedAttachment] = useState(null);
   const [sendingChat, setSendingChat] = useState(false);
@@ -98,23 +100,29 @@ export default function SessionScreen() {
   }, []);
 
   useEffect(() => {
+    let active = true;
     async function loadSession() {
       if (!user?.id || !sessionId) {
         return;
       }
 
+      setLoading(true);
+      setLoadError("");
       try {
         const data = await getSessionDetail(user.id, sessionId);
-        setDetail(data);
+        if (active) setDetail(data);
       } catch (error) {
-        setErrorMessage(error?.message ?? "Could not load session.");
+        if (active) setLoadError(error?.message || "Could not load session.");
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     }
 
     loadSession();
-  }, [user?.id, sessionId]);
+    return () => {
+      active = false;
+    };
+  }, [user?.id, sessionId, reload]);
 
   function revealLatestMessage() {
     if (keyboardOpen) {
@@ -154,7 +162,6 @@ export default function SessionScreen() {
     }
 
     setSendingChat(true);
-    setErrorMessage("");
 
     try {
       if (selectedAttachment) {
@@ -219,8 +226,11 @@ export default function SessionScreen() {
 
       setChatText("");
     } catch (error) {
-      console.error("Failed to send chat message:", error);
-      setErrorMessage(error.message || "Failed to send message.");
+      Alert.alert(
+        "Could not complete your message",
+        error?.message ||
+          "Check your connection and review the session before resending.",
+      );
     } finally {
       setSendingChat(false);
     }
@@ -241,7 +251,6 @@ export default function SessionScreen() {
     }
 
     setRenderingShareClip(true);
-    setErrorMessage("");
 
     try {
       const response = await apiFetch("/api/render-share-clip", {
@@ -264,11 +273,8 @@ export default function SessionScreen() {
       capturePostHogEvent("share_clip_generated", {
         session_id: activeSessionId,
       });
-
-      console.log("Share clip rendered:", result);
     } catch (error) {
-      console.error("Failed to render share clip:", error);
-      setErrorMessage(error.message || "Failed to render share clip.");
+      Alert.alert("Clip not generated", error?.message || "Please try again.");
     } finally {
       setRenderingShareClip(false);
     }
@@ -280,7 +286,6 @@ export default function SessionScreen() {
     }
 
     setSharingClip(true);
-    setErrorMessage("");
 
     try {
       const sharingAvailable = await Sharing.isAvailableAsync();
@@ -308,8 +313,7 @@ export default function SessionScreen() {
         session_id: detail?.session?.id,
       });
     } catch (error) {
-      console.error("Failed to share clip:", error);
-      setErrorMessage(error.message || "Failed to share clip.");
+      Alert.alert("Could not share clip", error?.message || "Please try again.");
     } finally {
       setSharingClip(false);
     }
@@ -321,7 +325,6 @@ export default function SessionScreen() {
     }
 
     setFinishingSession(true);
-    setErrorMessage("");
 
     try {
       const result = await finishSession(session.id);
@@ -336,8 +339,10 @@ export default function SessionScreen() {
         },
       }));
     } catch (error) {
-      console.error("Failed to finish session:", error);
-      setErrorMessage(error.message || "Failed to finish session.");
+      Alert.alert(
+        "Could not confirm session finish",
+        error?.message || "Check your session history before trying again.",
+      );
     } finally {
       setFinishingSession(false);
     }
@@ -392,11 +397,25 @@ export default function SessionScreen() {
     );
   }
 
-  if (errorMessage) {
+  if (loadError || !detail) {
     return (
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.errorContainer}>
-          <Text style={styles.errorText}>{errorMessage}</Text>
+          <Text style={styles.errorText}>
+            {loadError || "Could not load session."}
+          </Text>
+          <Pressable
+            style={styles.primaryButton}
+            onPress={() => setReload((value) => value + 1)}
+          >
+            <Text style={styles.primaryButtonText}>Retry loading</Text>
+          </Pressable>
+          <Pressable
+            style={styles.secondaryActionButton}
+            onPress={() => router.replace("/history")}
+          >
+            <Text style={styles.secondaryActionText}>Back to history</Text>
+          </Pressable>
         </View>
       </SafeAreaView>
     );
@@ -869,7 +888,8 @@ const styles = StyleSheet.create({
   },
   errorContainer: {
     flex: 1,
-    alignItems: "center",
+    gap: spacing.md,
+    alignItems: "stretch",
     justifyContent: "center",
     paddingHorizontal: spacing.xl,
   },
