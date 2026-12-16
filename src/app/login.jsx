@@ -1,4 +1,4 @@
-//import * as Linking from "expo-linking";
+import Constants from "expo-constants";
 import { useRef, useState } from "react";
 import {
   Alert,
@@ -52,9 +52,16 @@ export default function LoginScreen() {
   }
 
   async function handleSignUp() {
-    setLoading(true);
+    const scheme = Constants.expoConfig?.scheme;
 
-    const emailRedirectTo = "climbapp-dev://auth/callback";
+    if (!["climbapp-dev", "climbapp-staging", "climbapp"].includes(scheme)) {
+      Alert.alert("Sign up unavailable", "Invalid callback configuration.");
+      return;
+    }
+
+    const emailRedirectTo = `${scheme}://auth/callback`;
+
+    setLoading(true);
 
     const { error } = await supabase.auth.signUp({
       email,

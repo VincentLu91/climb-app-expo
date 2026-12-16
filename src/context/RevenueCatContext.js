@@ -1,9 +1,10 @@
 import { createContext, useContext, useEffect, useState } from "react";
 
 import {
-  getRevenueCatCustomerInfo,
   getRevenueCatOfferings,
   hasProEntitlement,
+  logInRevenueCat,
+  logOutRevenueCat,
   purchaseRevenueCatPackage,
   subscribeToRevenueCatCustomerInfo,
 } from "../lib/revenuecat";
@@ -11,83 +12,99 @@ import { useAuth } from "./AuthContext";
 
 const RevenueCatContext = createContext(null);
 
-export function RevenueCatProvider({ children }) {
-  const { user } = useAuth();
+// The SDK has one active identity. Never switch it during a purchase or login.
+let pending = Promise.resolve();
+function inOrder(operation) {
+  const result = pending.then(operation);
+  pending = result.catch(() => {});
+  return result;
+}
 
-  const [customerInfo, setCustomerInfo] = useState(null);
-  const [offering, setOffering] = useState(null);
-  const [isPro, setIsPro] = useState(false);
-  const [loading, setLoading] = useState(true);
+async function unavailable() {
+  throw new Error("Purchases are unavailable right now.");
+}
+
+export function RevenueCatProvider({ children }) {
+  const { user, loading: authLoading } = useAuth();
+  const userId = user?.id ?? null;
+  const [billing, setBilling] = useState(null);
 
   useEffect(() => {
-    if (!user) {
-      setCustomerInfo(null);
-      setOffering(null);
-      setIsPro(false);
-      setLoading(false);
-      return;
+    if (authLoading) return;
+    let active = true;
+    let unsubscribe;
+    setBilling(null);
+
+    function updateCustomer(customerInfo) {
+      if (!active) return;
+      setBilling((prev) =>
+        prev?.userId === userId ? { ...prev, customerInfo } : prev,
+      );
     }
 
-    let mounted = true;
+    function purchasePackage(pkg) {
+      return inOrder(async () => {
+        if (!active) return unavailable();
+        const { customerInfo } = await purchaseRevenueCatPackage(pkg);
+        updateCustomer(customerInfo);
+        return customerInfo;
+      });
+    }
 
-    async function loadRevenueCatState() {
-      try {
-        const [nextCustomerInfo, offerings] = await Promise.all([
-          getRevenueCatCustomerInfo(),
-          getRevenueCatOfferings(),
-        ]);
+    async function syncBilling() {
+      const result = await inOrder(() => {
+        if (!active) return null;
+        return userId ? logInRevenueCat(userId) : logOutRevenueCat();
+      });
+      if (!active || !userId) return;
 
-        if (mounted) {
-          setCustomerInfo(nextCustomerInfo);
-          setOffering(offerings.current ?? null);
-          setIsPro(hasProEntitlement(nextCustomerInfo));
-        }
-      } finally {
-        if (mounted) {
-          setLoading(false);
-        }
+      // The preview build deliberately returns null without a billing key.
+      if (!result) {
+        setBilling({ userId, loading: false });
+        return;
       }
+
+      setBilling({ userId, customerInfo: result.customerInfo, loading: true });
+      unsubscribe = subscribeToRevenueCatCustomerInfo(updateCustomer);
+      const offerings = await getRevenueCatOfferings();
+      if (!active) return;
+      setBilling((prev) => ({
+        ...prev,
+        offering: offerings.current ?? null,
+        purchasePackage: offerings.current ? purchasePackage : unavailable,
+        loading: false,
+      }));
     }
 
-    setLoading(true);
-    loadRevenueCatState();
-
-    const unsubscribe = subscribeToRevenueCatCustomerInfo(
-      (nextCustomerInfo) => {
-        if (!mounted) {
-          return;
-        }
-
-        setCustomerInfo(nextCustomerInfo);
-        setIsPro(hasProEntitlement(nextCustomerInfo));
-      },
-    );
+    syncBilling().catch((error) => {
+      if (!active) return;
+      console.warn("Billing sync failed:", error?.code ?? "unknown");
+      // Keep this user's verified customer info if only the plans failed.
+      setBilling((prev) => ({
+        userId,
+        customerInfo: prev?.userId === userId ? prev.customerInfo : null,
+        loading: false,
+      }));
+    });
 
     return () => {
-      mounted = false;
-      unsubscribe();
+      active = false;
+      unsubscribe?.();
     };
-  }, [user]);
+  }, [authLoading, userId]);
 
-  async function purchasePackage(packageToPurchase) {
-    const { customerInfo: nextCustomerInfo } = await purchaseRevenueCatPackage(
-      packageToPurchase,
-    );
-
-    setCustomerInfo(nextCustomerInfo);
-    setIsPro(hasProEntitlement(nextCustomerInfo));
-
-    return nextCustomerInfo;
-  }
+  // Hide the previous user's data immediately, before effect cleanup runs.
+  const current = userId && billing?.userId === userId ? billing : null;
+  const customerInfo = current?.customerInfo ?? null;
 
   return (
     <RevenueCatContext.Provider
       value={{
         customerInfo,
-        offering,
-        isPro,
-        loading,
-        purchasePackage,
+        offering: current?.offering ?? null,
+        isPro: hasProEntitlement(customerInfo),
+        loading: authLoading || (!!userId && !current) || !!current?.loading,
+        purchasePackage: current?.purchasePackage ?? unavailable,
       }}
     >
       {children}

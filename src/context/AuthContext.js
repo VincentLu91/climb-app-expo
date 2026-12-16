@@ -1,8 +1,7 @@
 import { createContext, useContext, useEffect, useState } from "react";
 
-import { getCurrentSession, subscribeToAuthChanges } from "../lib/auth";
+import { subscribeToAuthChanges } from "../lib/auth";
 import { identifyPostHogUser, resetPostHogUser } from "../lib/posthog";
-import { logInRevenueCat, logOutRevenueCat } from "../lib/revenuecat";
 
 const AuthContext = createContext(null);
 
@@ -13,36 +12,10 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     let mounted = true;
 
-    async function syncUserServices(nextSession) {
-      if (nextSession?.user?.id) {
-        await logInRevenueCat(nextSession.user.id);
-        identifyPostHogUser(nextSession.user);
-      } else {
-        await logOutRevenueCat();
-        resetPostHogUser();
-      }
-    }
-
-    async function loadSession() {
-      const currentSession = await getCurrentSession();
-
-      await syncUserServices(currentSession);
-
-      if (mounted) {
-        setSession(currentSession);
-        setLoading(false);
-      }
-    }
-
-    loadSession();
-
-    const subscription = subscribeToAuthChanges(async (nextSession) => {
-      await syncUserServices(nextSession);
-
-      if (mounted) {
-        setSession(nextSession);
-        setLoading(false);
-      }
+    const subscription = subscribeToAuthChanges((nextSession) => {
+      if (!mounted) return;
+      setSession(nextSession);
+      setLoading(false);
     });
 
     return () => {
@@ -50,6 +23,16 @@ export function AuthProvider({ children }) {
       subscription.unsubscribe();
     };
   }, []);
+
+  useEffect(() => {
+    if (loading) return;
+    const user = session?.user;
+    async function syncAnalytics() {
+      if (user?.id) await identifyPostHogUser(user);
+      else await resetPostHogUser();
+    }
+    syncAnalytics().catch(() => console.warn("Analytics identity sync failed."));
+  }, [loading, session?.user]);
 
   return (
     <AuthContext.Provider
