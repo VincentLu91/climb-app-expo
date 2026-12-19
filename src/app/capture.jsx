@@ -1,26 +1,29 @@
 import { Ionicons } from "@expo/vector-icons";
-import { CameraView, useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { useRef, useState } from "react";
 import {
   Alert,
   Image,
+  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
 
 import { router, useLocalSearchParams } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { AttemptCamera, requestAttemptCamera } from "../components/AttemptCamera";
 import { useAuth } from "../context/AuthContext";
 import { analyzeClimbingAttempt, analyzeClimbingPhoto } from "../lib/coaching";
 
 import { uploadClimbingAttempt, uploadClimbingPhoto } from "../lib/media";
+import { takeWallPhoto } from "../lib/wall-photo";
 import { colors, fonts, radii, spacing } from "../theme/tokens";
 
 function VideoPreview({ uri }) {
@@ -49,15 +52,14 @@ function VideoPreview({ uri }) {
 }
 
 export default function CaptureScreen() {
-  const cameraRef = useRef(null);
   const { user } = useAuth();
 
-  const [cameraPermission, requestCameraPermission] = useCameraPermissions();
-
   const [cameraOpen, setCameraOpen] = useState(false);
-  const [recording, setRecording] = useState(false);
   const [selectedVideo, setSelectedVideo] = useState(null);
   const [selectedPhoto, setSelectedPhoto] = useState(null);
+  const [routeDescription, setRouteDescription] = useState("");
+  const [takingPhoto, setTakingPhoto] = useState(false);
+  const takingPhotoRef = useRef(false);
   const [uploading, setUploading] = useState(false);
   const [analyzingPhoto, setAnalyzingPhoto] = useState(false);
 
@@ -67,7 +69,7 @@ export default function CaptureScreen() {
   const sessionId = photoSessionId ?? (
     Array.isArray(params.sessionId) ? params.sessionId[0] : params.sessionId
   ) ?? null;
-  const busy = uploading || analyzingPhoto;
+  const busy = uploading || analyzingPhoto || takingPhoto;
   const submitting = useRef(false);
 
   async function pickVideo() {
@@ -114,8 +116,21 @@ export default function CaptureScreen() {
     }
   }
 
+  async function capturePhoto() {
+    if (busy || takingPhotoRef.current) return;
+    takingPhotoRef.current = true;
+    setTakingPhoto(true);
+    try {
+      const photo = await takeWallPhoto();
+      if (photo?.uri) setSelectedPhoto(photo);
+    } finally {
+      takingPhotoRef.current = false;
+      setTakingPhoto(false);
+    }
+  }
+
   async function analyzePhoto() {
-    if (!selectedPhoto?.uri || submitting.current) {
+    if (!selectedPhoto?.uri || submitting.current || takingPhotoRef.current) {
       return;
     }
 
@@ -127,6 +142,7 @@ export default function CaptureScreen() {
         userId: user.id,
         photo: selectedPhoto,
         sessionId,
+        messageText: routeDescription.trim(),
       });
 
       setPhotoSessionId(uploadResult.sessionId);
@@ -135,9 +151,11 @@ export default function CaptureScreen() {
         sessionId: uploadResult.sessionId,
         analysisId: uploadResult.analysisId,
         imageUrl: uploadResult.signedUrl,
+        prompt: routeDescription.trim() || null,
       });
 
       setSelectedPhoto(null);
+      setRouteDescription("");
       Alert.alert(
         "Photo analysis complete",
         analysisResult.analysisText ?? "Your wall photo was analyzed.",
@@ -162,21 +180,7 @@ export default function CaptureScreen() {
   }
 
   async function openCamera() {
-    let permission = cameraPermission;
-
-    if (!permission?.granted) {
-      permission = await requestCameraPermission();
-    }
-
-    if (!permission.granted) {
-      Alert.alert(
-        "Permission required",
-        "Camera access is required to record a climbing attempt.",
-      );
-      return;
-    }
-
-    setCameraOpen(true);
+    if (await requestAttemptCamera()) setCameraOpen(true);
   }
 
   async function uploadAttempt() {
@@ -256,94 +260,17 @@ export default function CaptureScreen() {
     }
   }
 
-  async function startRecording() {
-    if (!cameraRef.current || recording) {
-      return;
-    }
-
-    setRecording(true);
-
-    try {
-      const result = await cameraRef.current.recordAsync({
-        maxDuration: 60,
-      });
-
-      if (result?.uri) {
-        setSelectedVideo({
-          uri: result.uri,
-          type: "video",
-          fileName: "climbing-attempt.mp4",
-          mimeType: "video/mp4",
-        });
-      }
-    } catch (error) {
-      Alert.alert(
-        "Recording failed",
-        error?.message ?? "Could not record video.",
-      );
-    } finally {
-      setRecording(false);
-      setCameraOpen(false);
-    }
-  }
-
-  function stopRecording() {
-    cameraRef.current?.stopRecording();
-  }
-
-  if (cameraOpen) {
-    return (
-      <View style={styles.cameraContainer}>
-        <CameraView
-          ref={cameraRef}
-          style={styles.camera}
-          facing="back"
-          mode="video"
-          mute
-        />
-
-        <SafeAreaView style={styles.cameraOverlay} edges={["bottom"]}>
-          {recording ? (
-            <View style={styles.recordingBadge}>
-              <View style={styles.recordingDot} />
-              <Text style={styles.recordingBadgeText}>RECORDING</Text>
-            </View>
-          ) : null}
-
-          <View style={styles.cameraControls}>
-            <Pressable
-              style={({ pressed }) => [
-                styles.recordButton,
-                recording && styles.recordButtonActive,
-                pressed && styles.recordButtonPressed,
-              ]}
-              onPress={recording ? stopRecording : startRecording}
-            >
-              <Text style={styles.recordButtonText}>
-                {recording ? "Stop recording" : "Start recording"}
-              </Text>
-            </Pressable>
-
-            {!recording ? (
-              <Pressable
-                style={({ pressed }) => [
-                  styles.secondaryButton,
-                  styles.cameraCancelButton,
-                  pressed && styles.secondaryButtonPressed,
-                ]}
-                onPress={() => setCameraOpen(false)}
-              >
-                <Text style={styles.secondaryButtonText}>Cancel</Text>
-              </Pressable>
-            ) : null}
-          </View>
-        </SafeAreaView>
-      </View>
-    );
-  }
-
   return (
     <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
+      {cameraOpen ? (
+        <AttemptCamera
+          onCancel={() => setCameraOpen(false)}
+          onRecorded={(clip) => {
+            setCameraOpen(false);
+            setSelectedVideo(clip);
+          }}
+        />
+      ) : null}
       <View style={styles.topBar}>
         <Pressable
           style={styles.backButton}
@@ -364,7 +291,10 @@ export default function CaptureScreen() {
         <View style={styles.topBarSpacer} />
       </View>
 
+      <KeyboardAvoidingView style={styles.flex} behavior="padding">
       <ScrollView
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
@@ -401,6 +331,19 @@ export default function CaptureScreen() {
               : "Optional. Analyze a photo to save it with this problem."}
           </Text>
 
+          <Pressable
+            style={({ pressed }) => [
+              styles.secondaryButton,
+              pressed && styles.secondaryButtonPressed,
+            ]}
+            onPress={capturePhoto}
+            disabled={busy}
+          >
+            <Text style={styles.secondaryButtonText}>
+              {selectedPhoto?.uri ? "Retake with camera" : "Take wall photo"}
+            </Text>
+          </Pressable>
+
           {selectedPhoto?.uri ? (
             <View style={styles.previewBlock}>
               <Image
@@ -434,6 +377,19 @@ export default function CaptureScreen() {
                   <Text style={styles.secondaryButtonText}>Remove</Text>
                 </Pressable>
               </View>
+
+              <Text style={styles.cardDescription}>Route colour and description (optional)</Text>
+              <TextInput
+                accessibilityLabel="Route colour and description"
+                style={styles.routeInput}
+                value={routeDescription}
+                onChangeText={setRouteDescription}
+                placeholder="e.g. Green holds on the left, starts low"
+                placeholderTextColor={colors.muted}
+                maxLength={300}
+                multiline
+                editable={!busy}
+              />
 
               <Pressable
                 style={({ pressed }) => [
@@ -573,11 +529,25 @@ export default function CaptureScreen() {
           )}
         </View>
       </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  routeInput: {
+    borderWidth: 1,
+    borderColor: colors.line,
+    borderRadius: radii.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    minHeight: 56,
+    textAlignVertical: "top",
+    fontFamily: fonts.sans,
+    fontSize: 14,
+    color: colors.foreground,
+  },
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,
@@ -758,68 +728,5 @@ const styles = StyleSheet.create({
     fontFamily: fonts.sansBold,
     fontSize: 14,
     color: colors.accentInk,
-  },
-  cameraContainer: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
-  camera: {
-    flex: 1,
-  },
-  cameraOverlay: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
-    paddingHorizontal: spacing.xl,
-    paddingBottom: spacing.lg,
-    gap: spacing.md,
-  },
-  recordingBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    alignSelf: "center",
-    gap: spacing.xs,
-    backgroundColor: "rgba(14, 17, 16, 0.7)",
-    borderRadius: radii.pill,
-    paddingVertical: spacing.xs,
-    paddingHorizontal: spacing.md,
-  },
-  recordingDot: {
-    width: 8,
-    height: 8,
-    borderRadius: radii.pill,
-    backgroundColor: colors.warm,
-  },
-  recordingBadgeText: {
-    fontFamily: fonts.monoBold,
-    fontSize: 10,
-    letterSpacing: 1,
-    color: colors.foreground,
-  },
-  cameraControls: {
-    gap: spacing.sm,
-  },
-  recordButton: {
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.accent,
-    borderRadius: radii.md,
-    paddingVertical: spacing.md,
-    minHeight: 56,
-  },
-  recordButtonActive: {
-    backgroundColor: colors.warm,
-  },
-  recordButtonPressed: {
-    opacity: 0.85,
-  },
-  recordButtonText: {
-    fontFamily: fonts.sansBold,
-    fontSize: 15,
-    color: colors.accentInk,
-  },
-  cameraCancelButton: {
-    backgroundColor: "rgba(14, 17, 16, 0.7)",
   },
 });

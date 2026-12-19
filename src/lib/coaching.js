@@ -179,7 +179,7 @@ export async function analyzeClimbingPhoto({
       status: "completed",
       result: analysisText,
       model_provider: "fal.ai",
-      model_name: "google/gemini-2.5-flash",
+      model_name: "google/gemini-3.8-flash",
       completed_at: new Date().toISOString(),
     })
     .eq("id", analysisId);

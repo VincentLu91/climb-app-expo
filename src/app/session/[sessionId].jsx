@@ -1,3 +1,4 @@
+import { Ionicons } from "@expo/vector-icons";
 import { File, Paths } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
 import { router, useLocalSearchParams } from "expo-router";
@@ -21,6 +22,10 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import {
+  AttemptCamera,
+  requestAttemptCamera,
+} from "../../components/AttemptCamera";
 import { useAuth } from "../../context/AuthContext";
 import { apiFetch } from "../../lib/api";
 import { sendSessionChatMessage } from "../../lib/chat";
@@ -35,6 +40,7 @@ import {
   finishSession,
   getSessionDetail,
 } from "../../lib/sessions";
+import { takeWallPhoto } from "../../lib/wall-photo";
 import { colors, fonts, radii, spacing } from "../../theme/tokens";
 
 function formatSessionDate(startedAt) {
@@ -74,6 +80,10 @@ export default function SessionScreen() {
   const [reload, setReload] = useState(0);
   const [chatText, setChatText] = useState("");
   const [selectedAttachment, setSelectedAttachment] = useState(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [takingPhoto, setTakingPhoto] = useState(false);
+  const takingPhotoRef = useRef(false);
+  const sendingRef = useRef(false);
   const [sendingChat, setSendingChat] = useState(false);
   const [finishingSession, setFinishingSession] = useState(false);
   const [renderingShareClip, setRenderingShareClip] = useState(false);
@@ -148,12 +158,29 @@ export default function SessionScreen() {
     }
   }
 
+  async function capturePhoto() {
+    if (composerBusy || selectedAttachment || takingPhotoRef.current) return;
+    takingPhotoRef.current = true;
+    setTakingPhoto(true);
+    Keyboard.dismiss();
+    try {
+      const photo = await takeWallPhoto();
+      if (photo?.uri) setSelectedAttachment(photo);
+    } finally {
+      takingPhotoRef.current = false;
+      setTakingPhoto(false);
+    }
+  }
+
   async function sendChat() {
     const text = chatText.trim();
     const activeSessionId = detail?.session?.id;
 
     if (
-      sendingChat ||
+      sendingRef.current ||
+      takingPhotoRef.current ||
+      finishingSession ||
+      detail?.session?.ended_at ||
       !activeSessionId ||
       !user?.id ||
       (!text && !selectedAttachment)
@@ -161,6 +188,7 @@ export default function SessionScreen() {
       return;
     }
 
+    sendingRef.current = true;
     setSendingChat(true);
 
     try {
@@ -232,6 +260,7 @@ export default function SessionScreen() {
           "Check your connection and review the session before resending.",
       );
     } finally {
+      sendingRef.current = false;
       setSendingChat(false);
     }
   }
@@ -320,7 +349,7 @@ export default function SessionScreen() {
   }
 
   async function finishCurrentSession() {
-    if (finishingSession || !session?.id) {
+    if (finishingSession || sendingRef.current || !session?.id) {
       return;
     }
 
@@ -424,6 +453,7 @@ export default function SessionScreen() {
   const { session, latestUpload, latestAnalysis, progressState, messages } =
     detail;
 
+  const composerBusy = sendingChat || finishingSession || isDeletingSession || takingPhoto;
   const hasFocusData =
     progressState &&
     (progressState.active_limiter ||
@@ -661,6 +691,16 @@ export default function SessionScreen() {
 
         {!session.ended_at ? (
           <View style={styles.composerContainer}>
+            {cameraOpen ? (
+              <AttemptCamera
+                review
+                onCancel={() => setCameraOpen(false)}
+                onRecorded={(clip) => {
+                  setCameraOpen(false);
+                  setSelectedAttachment(clip);
+                }}
+              />
+            ) : null}
             {selectedAttachment ? (
               <View style={styles.attachmentPreview}>
                 <View style={styles.attachmentPreviewInfo}>
@@ -677,27 +717,69 @@ export default function SessionScreen() {
                   </Text>
                 </View>
 
-                <Pressable onPress={() => setSelectedAttachment(null)}>
+                <Pressable
+                  disabled={composerBusy}
+                  onPress={() => setSelectedAttachment(null)}
+                >
                   <Text style={styles.removeAttachment}>Remove</Text>
                 </Pressable>
               </View>
             ) : null}
 
-            <Text style={styles.composerLabel}>MESSAGE COACH · FREE</Text>
+            <View style={styles.composerHeader}>
+              <Text style={styles.composerLabel}>
+                {selectedAttachment ? "ADD A NOTE" : "TEXT CHAT · FREE"}
+              </Text>
+              {!selectedAttachment ? (
+                <Pressable
+                  accessibilityRole="button"
+                  style={({ pressed }) => [
+                    styles.recordAttempt,
+                    (pressed || composerBusy) && styles.sendButtonDisabled,
+                  ]}
+                  disabled={composerBusy}
+                  onPress={async () => {
+                    if (await requestAttemptCamera()) setCameraOpen(true);
+                  }}
+                >
+                  <Ionicons name="videocam" size={17} color={colors.accent} />
+                  <Text style={styles.recordAttemptText}>
+                    {latestUpload ? "Record next attempt" : "Record first attempt"}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+
+            {!selectedAttachment ? (
+              <Pressable
+                accessibilityRole="button"
+                style={({ pressed }) => [
+                  styles.recordAttempt,
+                  (pressed || composerBusy) && styles.sendButtonDisabled,
+                ]}
+                onPress={capturePhoto}
+                disabled={composerBusy}
+              >
+                <Ionicons name="camera" size={17} color={colors.accent} />
+                <Text style={styles.recordAttemptText}>Take wall photo</Text>
+              </Pressable>
+            ) : null}
 
             <View style={styles.composerRow}>
               <Pressable
                 style={styles.attachButton}
                 onPress={pickAttachment}
-                disabled={sendingChat}
+                accessibilityLabel="Choose a photo or video from your gallery"
+                disabled={composerBusy}
               >
                 <Text style={styles.attachButtonText}>+</Text>
               </Pressable>
 
               <TextInput
+                editable={!composerBusy}
                 value={chatText}
                 onChangeText={setChatText}
-                placeholder="Ask your coach..."
+                placeholder={selectedAttachment && !selectedAttachmentIsVideo ? "Route colour and description..." : "Ask your coach..."}
                 placeholderTextColor={colors.muted}
                 multiline
                 style={styles.chatInput}
@@ -707,12 +789,12 @@ export default function SessionScreen() {
                 style={({ pressed }) => [
                   styles.sendButton,
                   pressed && styles.sendButtonPressed,
-                  (sendingChat || (!chatText.trim() && !selectedAttachment)) &&
+                  (composerBusy || (!chatText.trim() && !selectedAttachment)) &&
                     styles.sendButtonDisabled,
                 ]}
                 onPress={sendChat}
                 disabled={
-                  sendingChat || (!chatText.trim() && !selectedAttachment)
+                  composerBusy || (!chatText.trim() && !selectedAttachment)
                 }
               >
                 <Text style={styles.sendButtonText}>
@@ -744,10 +826,10 @@ export default function SessionScreen() {
                   style={({ pressed }) => [
                     styles.finishButton,
                     pressed && styles.finishButtonPressed,
-                    finishingSession && styles.finishButtonDisabled,
+                    composerBusy && styles.finishButtonDisabled,
                   ]}
                   onPress={finishCurrentSession}
-                  disabled={finishingSession}
+                  disabled={composerBusy}
                 >
                   <Text style={styles.finishButtonText}>
                     {finishingSession
@@ -1210,6 +1292,28 @@ const styles = StyleSheet.create({
     fontFamily: fonts.sansMedium,
     fontSize: 13,
     color: colors.muted,
+  },
+  composerHeader: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.xs,
+  },
+  recordAttempt: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: 44,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.md,
+    backgroundColor: colors.accentInk,
+    gap: spacing.sm,
+  },
+  recordAttemptText: {
+    fontFamily: fonts.sansSemiBold,
+    fontSize: 14,
+    color: colors.accent,
   },
   composerLabel: {
     fontFamily: fonts.monoMedium,
