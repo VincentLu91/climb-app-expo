@@ -1,5 +1,8 @@
+import { Platform } from "react-native";
+
 import { capturePostHogEvent } from "./posthog";
 import { supabase } from "./supabase";
+import { getLocalVideoFile, validateVideoSize } from "./video-file";
 
 function safeFileName(name) {
   return (name || "climbing-attempt.mp4").replace(/[^a-zA-Z0-9._-]/g, "-");
@@ -29,6 +32,10 @@ export async function uploadClimbingAttempt({
   if (!video?.uri) {
     throw new Error("Choose a video first.");
   }
+
+  // Check the file before making any storage or analysis requests.
+  const localFile = Platform.OS === "web" ? null : getLocalVideoFile(video.uri);
+  if (!localFile && video.fileSize != null) validateVideoSize(video.fileSize);
 
   let activeSessionId = sessionId;
   let attemptNumber = 1;
@@ -87,18 +94,67 @@ export async function uploadClimbingAttempt({
   const fileName = safeFileName(video.fileName);
   const filePath = `${userId}/${Date.now()}-${fileName}`;
 
-  const response = await fetch(video.uri);
-  const fileBuffer = await response.arrayBuffer();
+  if (localFile) {
+    // Stream from native disk instead of constructing a video-sized JS
+    // ArrayBuffer (and additional native/bridge copies) on Android or iOS.
+    const {
+      data: { session },
+      error: sessionError,
+    } = await supabase.auth.getSession();
+    if (sessionError) throw sessionError;
+    if (!session?.access_token || session.user?.id !== userId) {
+      throw new Error("Please sign in again before uploading your video.");
+    }
 
-  const { error: storageError } = await supabase.storage
-    .from("climbing-media")
-    .upload(filePath, fileBuffer, {
-      contentType: video.mimeType || "video/mp4",
-      upsert: false,
-    });
+    const storageUrl = process.env.EXPO_PUBLIC_SUPABASE_URL.replace(/\/+$/, "");
+    const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
+    const result = await localFile.upload(
+      `${storageUrl}/storage/v1/object/climbing-media/${encodedPath}`,
+      {
+        httpMethod: "POST",
+        headers: {
+          apikey: process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+          Authorization: `Bearer ${session.access_token}`,
+          "Content-Type": video.mimeType || "video/mp4",
+          "Cache-Control": "max-age=3600",
+          "x-upsert": "false",
+        },
+      },
+    );
 
-  if (storageError) {
-    throw storageError;
+    if (result.status < 200 || result.status >= 300) {
+      let message = "";
+      try {
+        const error = JSON.parse(result.body);
+        message = error.message || error.error || "";
+      } catch {
+        // Keep errors from the storage server understandable and bounded.
+      }
+      if (
+        result.status === 413 ||
+        /(?:size limit|too large|object size)/i.test(message)
+      ) {
+        throw new Error(
+          "This video exceeds the storage upload limit. Try a smaller video or record a new attempt in the app.",
+        );
+      }
+      throw new Error(
+        `Video upload failed (HTTP ${result.status}). Check your connection and try again.`,
+      );
+    }
+  } else {
+    // Preserve the existing web uploader; native uploads never use this path.
+    const response = await fetch(video.uri);
+    const fileBuffer = await response.arrayBuffer();
+    validateVideoSize(fileBuffer.byteLength);
+    const { error: storageError } = await supabase.storage
+      .from("climbing-media")
+      .upload(filePath, fileBuffer, {
+        contentType: video.mimeType || "video/mp4",
+        upsert: false,
+      });
+
+    if (storageError) throw storageError;
   }
 
   if (!activeSessionId) {
