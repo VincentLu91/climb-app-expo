@@ -70,11 +70,15 @@ export default function CaptureScreen() {
 
   const params = useLocalSearchParams();
 
-  const [photoSessionId, setPhotoSessionId] = useState(null);
-  const sessionId = photoSessionId ?? (
+  const initialSessionId = (
     Array.isArray(params.sessionId) ? params.sessionId[0] : params.sessionId
   ) ?? null;
+  const [savedProjectId, setSavedProjectId] = useState(null);
+  const [hasSavedWallPhoto, setHasSavedWallPhoto] = useState(false);
+  const sessionId = savedProjectId ?? initialSessionId;
   const busy = uploading || analyzingPhoto || takingPhoto || creatingProject;
+  // Keep a new-project capture screen's layout stable after the first upload.
+  // The persisted project ID is still available for retries and navigation.
   const submitting = useRef(false);
 
   async function pickVideo() {
@@ -152,7 +156,8 @@ export default function CaptureScreen() {
         gymName,
       });
 
-      setPhotoSessionId(uploadResult.sessionId);
+      setSavedProjectId(uploadResult.sessionId);
+      setHasSavedWallPhoto(true);
       const analysisResult = await analyzeClimbingPhoto({
         userId: user.id,
         sessionId: uploadResult.sessionId,
@@ -191,7 +196,7 @@ export default function CaptureScreen() {
   }
 
   async function startWithoutMedia() {
-    if (busy || submitting.current) return;
+    if (busy || submitting.current || sessionId) return;
     submitting.current = true;
     setCreatingProject(true);
     try {
@@ -225,7 +230,7 @@ export default function CaptureScreen() {
         gymName,
       });
 
-      setPhotoSessionId(uploadResult.sessionId);
+      setSavedProjectId(uploadResult.sessionId);
       const analysisResult = await analyzeClimbingAttempt({
         userId: user.id,
         sessionId: uploadResult.sessionId,
@@ -325,7 +330,7 @@ export default function CaptureScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.introSection}>
-          <Text style={styles.eyebrow}>{sessionId ? "PROJECT MEDIA" : "NEW PROJECT"}</Text>
+          <Text style={styles.eyebrow}>{initialSessionId ? "PROJECT MEDIA" : "NEW PROJECT"}</Text>
           <Text style={styles.headline}>Show your coach the problem.</Text>
           <Text style={styles.supportingCopy}>
             Record or choose an attempt. You can also analyze a wall photo
@@ -333,7 +338,7 @@ export default function CaptureScreen() {
           </Text>
         </View>
 
-        {!sessionId ? (
+        {!initialSessionId ? (
           <View style={styles.card}>
             <Text style={styles.cardTitle}>Project details</Text>
             <Text style={styles.cardDescription}>Project name (optional)</Text>
@@ -345,7 +350,7 @@ export default function CaptureScreen() {
               value={projectName}
               onChangeText={setProjectName}
               maxLength={80}
-              editable={!busy}
+              editable={!busy && !sessionId}
             />
             <Text style={styles.cardDescription}>Gym (optional)</Text>
             <TextInput
@@ -356,9 +361,9 @@ export default function CaptureScreen() {
               value={gymName}
               onChangeText={setGymName}
               maxLength={80}
-              editable={!busy}
+              editable={!busy && !sessionId}
             />
-            {!selectedPhoto && !selectedVideo ? (
+            {!sessionId && !selectedPhoto && !selectedVideo ? (
               <Pressable style={styles.secondaryButton} onPress={startWithoutMedia} disabled={busy}>
                 <Text style={styles.secondaryButtonText}>
                   {creatingProject ? "Starting..." : "Start with text instead"}
@@ -387,9 +392,9 @@ export default function CaptureScreen() {
           </View>
 
           <Text style={styles.cardDescription}>
-            {photoSessionId
+            {hasSavedWallPhoto
               ? "Photo saved. Your next video will join this project."
-              : "Optional. Analyze a photo to save it with this problem."}
+              : "Optional. Analyze a wall photo to add context to this project."}
           </Text>
 
           <Pressable
