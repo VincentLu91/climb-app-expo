@@ -130,7 +130,7 @@ export default function HomeTab() {
           ]}
           onPress={() => router.push("/capture")}
         >
-          <Text style={styles.primaryButtonText}>Start a session</Text>
+          <Text style={styles.primaryButtonText}>New project</Text>
 
           <Text style={styles.primaryButtonArrow}>↗</Text>
         </Pressable>
@@ -156,7 +156,7 @@ export default function HomeTab() {
             </View>
           ) : (
             <Text style={styles.focusEmpty}>
-              Your first session will establish a coaching focus here.
+              Your first analyzed attempt will establish a coaching focus here.
             </Text>
           )}
         </View>

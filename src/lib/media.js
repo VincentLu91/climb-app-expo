@@ -2,21 +2,22 @@ import { Platform } from "react-native";
 
 import { capturePostHogEvent } from "./posthog";
 import { supabase } from "./supabase";
+import { createProject } from "./sessions";
 import { getLocalVideoFile, validateVideoSize } from "./video-file";
 
 function safeFileName(name) {
   return (name || "climbing-attempt.mp4").replace(/[^a-zA-Z0-9._-]/g, "-");
 }
 
-async function createSession(userId) {
+async function assertOpenProject(userId, sessionId) {
   const { data, error } = await supabase
     .from("coaching_sessions")
-    .insert({ user_id: userId })
-    .select("id")
-    .single();
-
+    .select("id, ended_at")
+    .eq("id", sessionId)
+    .eq("user_id", userId)
+    .maybeSingle();
   if (error) throw error;
-  return data.id;
+  if (!data || data.ended_at) throw new Error("This project is missing or closed.");
 }
 
 export async function uploadClimbingAttempt({
@@ -24,6 +25,8 @@ export async function uploadClimbingAttempt({
   video,
   sessionId = null,
   messageText = "",
+  projectName = "",
+  gymName = "",
 }) {
   if (!userId) {
     throw new Error("You must be logged in.");
@@ -43,20 +46,7 @@ export async function uploadClimbingAttempt({
   let createdNewSession = false;
 
   if (activeSessionId) {
-    const { data: session, error: sessionError } = await supabase
-      .from("coaching_sessions")
-      .select("id")
-      .eq("id", activeSessionId)
-      .eq("user_id", userId)
-      .maybeSingle();
-
-    if (sessionError) {
-      throw sessionError;
-    }
-
-    if (!session) {
-      throw new Error("Climbing session not found.");
-    }
+    await assertOpenProject(userId, activeSessionId);
 
     const { data: previousUpload, error: previousUploadError } = await supabase
       .from("uploads")
@@ -158,7 +148,7 @@ export async function uploadClimbingAttempt({
   }
 
   if (!activeSessionId) {
-    activeSessionId = await createSession(userId);
+    activeSessionId = await createProject(userId, projectName, gymName);
     createdNewSession = true;
   }
 
@@ -233,6 +223,8 @@ export async function uploadClimbingPhoto({
   photo,
   sessionId = null,
   messageText = "",
+  projectName = "",
+  gymName = "",
 }) {
   if (!userId) {
     throw new Error("You must be logged in.");
@@ -241,6 +233,8 @@ export async function uploadClimbingPhoto({
   if (!photo?.uri) {
     throw new Error("Choose a photo first.");
   }
+
+  if (sessionId) await assertOpenProject(userId, sessionId);
 
   const fileName = safeFileName(photo.fileName || "climbing-wall.jpg");
   const filePath = `${userId}/${Date.now()}-${fileName}`;
@@ -260,7 +254,7 @@ export async function uploadClimbingPhoto({
   }
 
   // A photo can start a problem, but only videos count as attempts.
-  const activeSessionId = sessionId || (await createSession(userId));
+  const activeSessionId = sessionId || (await createProject(userId, projectName, gymName));
   const { data: upload, error: uploadError } = await supabase
     .from("uploads")
     .insert({

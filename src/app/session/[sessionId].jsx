@@ -36,10 +36,13 @@ import {
 import { uploadClimbingAttempt, uploadClimbingPhoto } from "../../lib/media";
 import { capturePostHogEvent } from "../../lib/posthog";
 import {
+  closeProject,
   deleteSession,
   finishSession,
+  updateProjectMetadata,
   getSessionDetail,
 } from "../../lib/sessions";
+import { projectStatusLabel } from "../../lib/projects";
 import { takeWallPhoto } from "../../lib/wall-photo";
 import { colors, fonts, radii, spacing } from "../../theme/tokens";
 
@@ -81,11 +84,16 @@ export default function SessionScreen() {
   const [chatText, setChatText] = useState("");
   const [selectedAttachment, setSelectedAttachment] = useState(null);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [previewVideoId, setPreviewVideoId] = useState(null);
   const [takingPhoto, setTakingPhoto] = useState(false);
   const takingPhotoRef = useRef(false);
   const sendingRef = useRef(false);
   const [sendingChat, setSendingChat] = useState(false);
   const [finishingSession, setFinishingSession] = useState(false);
+  const [editingProject, setEditingProject] = useState(false);
+  const [projectName, setProjectName] = useState("");
+  const [gymName, setGymName] = useState("");
+  const projectUpdating = useRef(false);
   const [renderingShareClip, setRenderingShareClip] = useState(false);
   const [shareClipUrl, setShareClipUrl] = useState("");
   const [sharingClip, setSharingClip] = useState(false);
@@ -122,7 +130,7 @@ export default function SessionScreen() {
         const data = await getSessionDetail(user.id, sessionId);
         if (active) setDetail(data);
       } catch (error) {
-        if (active) setLoadError(error?.message || "Could not load session.");
+        if (active) setLoadError(error?.message || "Could not load project.");
       } finally {
         if (active) setLoading(false);
       }
@@ -141,6 +149,7 @@ export default function SessionScreen() {
   }
 
   async function pickAttachment() {
+    setPreviewVideoId(null);
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
 
     if (!permission.granted) {
@@ -159,6 +168,7 @@ export default function SessionScreen() {
   }
 
   async function capturePhoto() {
+    setPreviewVideoId(null);
     if (composerBusy || selectedAttachment || takingPhotoRef.current) return;
     takingPhotoRef.current = true;
     setTakingPhoto(true);
@@ -188,6 +198,7 @@ export default function SessionScreen() {
       return;
     }
 
+    setPreviewVideoId(null);
     sendingRef.current = true;
     setSendingChat(true);
 
@@ -257,7 +268,7 @@ export default function SessionScreen() {
       Alert.alert(
         "Could not complete your message",
         error?.message ||
-          "Check your connection and review the session before resending.",
+          "Check your connection and review the project before resending.",
       );
     } finally {
       sendingRef.current = false;
@@ -279,6 +290,7 @@ export default function SessionScreen() {
       return;
     }
 
+    setPreviewVideoId(null);
     setRenderingShareClip(true);
 
     try {
@@ -348,11 +360,64 @@ export default function SessionScreen() {
     }
   }
 
+  function beginProjectEdit() {
+    setProjectName(session.project_name ?? "");
+    setGymName(session.gym_name ?? "");
+    setEditingProject(true);
+  }
+
+  async function saveProjectDetails() {
+    if (projectUpdating.current || sendingRef.current || finishingSession || !session?.id) return;
+    projectUpdating.current = true;
+    setFinishingSession(true);
+    try {
+      const updated = await updateProjectMetadata(user.id, session.id, projectName, gymName);
+      setDetail((current) => ({ ...current, session: updated }));
+      setEditingProject(false);
+    } catch (error) {
+      Alert.alert("Could not update project", error?.message || "Please try again.");
+    } finally {
+      projectUpdating.current = false;
+      setFinishingSession(false);
+    }
+  }
+
+  function confirmCloseProject(outcome) {
+    if (composerBusy || selectedAttachment || chatText.trim() || projectUpdating.current) {
+      Alert.alert("Finish your current message first", "Send or remove the draft before closing this project.");
+      return;
+    }
+    const sent = outcome === "sent";
+    Alert.alert(
+      sent ? "Mark project as sent?" : "Archive this project?",
+      "Your attempts and coaching history will be kept. Closing does not use credits.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: sent ? "Mark sent" : "Archive", onPress: async () => {
+          if (projectUpdating.current || sendingRef.current) return;
+          projectUpdating.current = true;
+          setFinishingSession(true);
+          try {
+            const updated = await closeProject(user.id, session.id, outcome);
+            setDetail((current) => ({ ...current, session: updated }));
+            setEditingProject(false);
+          } catch (error) {
+            Alert.alert("Could not close project", error?.message || "Please try again.");
+          } finally {
+            projectUpdating.current = false;
+            setFinishingSession(false);
+          }
+        } },
+      ],
+    );
+  }
+
   async function finishCurrentSession() {
-    if (finishingSession || sendingRef.current || !session?.id) {
+    if (finishingSession || projectUpdating.current || sendingRef.current || !session?.id || !session.ended_at) {
       return;
     }
 
+    projectUpdating.current = true;
     setFinishingSession(true);
 
     try {
@@ -362,23 +427,24 @@ export default function SessionScreen() {
         ...current,
         session: {
           ...current.session,
-          ended_at: new Date().toISOString(),
+          ended_at: current.session.ended_at,
           session_summary: result.sessionSummary,
           next_session_focus: result.nextSessionFocus,
         },
       }));
     } catch (error) {
       Alert.alert(
-        "Could not confirm session finish",
-        error?.message || "Check your session history before trying again.",
+        "Could not generate project summary",
+        error?.message || "Check your project before trying again.",
       );
     } finally {
+      projectUpdating.current = false;
       setFinishingSession(false);
     }
   }
 
   function openDeleteModal() {
-    if (isDeletingRef.current) {
+    if (isDeletingRef.current || composerBusy) {
       return;
     }
     setDeleteError("");
@@ -409,7 +475,7 @@ export default function SessionScreen() {
     } catch (error) {
       console.error("Failed to delete coaching session:", error);
       setDeleteError(
-        error?.message || "Failed to delete this session. Please try again.",
+        error?.message || "Failed to delete this project. Please try again.",
       );
       isDeletingRef.current = false;
       setIsDeletingSession(false);
@@ -431,7 +497,7 @@ export default function SessionScreen() {
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.errorContainer}>
           <Text style={styles.errorText}>
-            {loadError || "Could not load session."}
+            {loadError || "Could not load project."}
           </Text>
           <Pressable
             style={styles.primaryButton}
@@ -443,7 +509,7 @@ export default function SessionScreen() {
             style={styles.secondaryActionButton}
             onPress={() => router.replace("/history")}
           >
-            <Text style={styles.secondaryActionText}>Back to history</Text>
+            <Text style={styles.secondaryActionText}>Back to projects</Text>
           </Pressable>
         </View>
       </SafeAreaView>
@@ -472,7 +538,7 @@ export default function SessionScreen() {
           style={styles.backButton}
           onPress={() => router.replace("/history")}
         >
-          <Text style={styles.backButtonText}>‹ History</Text>
+          <Text style={styles.backButtonText}>‹ Projects</Text>
         </Pressable>
 
         <Text style={styles.wordmark}>
@@ -495,8 +561,8 @@ export default function SessionScreen() {
         >
           <View style={styles.introRow}>
             <View style={styles.introTextBlock}>
-              <Text style={styles.eyebrow}>LIVE COACHING SESSION</Text>
-              <Text style={styles.sessionTitle}>Climbing Session</Text>
+              <Text style={styles.eyebrow}>CLIMBING PROJECT</Text>
+              <Text style={styles.sessionTitle}>{session.project_name || "Untitled project"}</Text>
 
               <View style={styles.statusRow}>
                 <View
@@ -515,14 +581,18 @@ export default function SessionScreen() {
                         : styles.statusPillTextProgress,
                     ]}
                   >
-                    {session.ended_at ? "Finished" : "In progress"}
+                    {projectStatusLabel(session)}
                   </Text>
                 </View>
 
                 <Text style={styles.sessionDate}>
-                  {formatSessionDate(session.started_at)}
+                  Started {formatSessionDate(session.started_at)}
                 </Text>
               </View>
+              {session.gym_name ? <Text style={styles.sessionDate}>{session.gym_name}</Text> : null}
+              <Pressable disabled={composerBusy} onPress={beginProjectEdit}>
+                <Text style={styles.projectEditText}>Edit project details</Text>
+              </Pressable>
             </View>
 
             <Pressable
@@ -532,15 +602,44 @@ export default function SessionScreen() {
                 isDeletingSession && styles.deleteButtonDisabled,
               ]}
               onPress={openDeleteModal}
-              disabled={isDeletingSession}
+              disabled={composerBusy}
             >
-              <Text style={styles.deleteButtonText}>Delete session</Text>
+              <Text style={styles.deleteButtonText}>Delete project</Text>
             </Pressable>
           </View>
 
+          {editingProject ? (
+            <View style={styles.summaryCard}>
+              <Text style={styles.summaryText}>Project name (optional)</Text>
+              <TextInput style={styles.projectInput} value={projectName} onChangeText={setProjectName}
+                maxLength={80} editable={!composerBusy} placeholder="e.g. Red V3 – overhang"
+                placeholderTextColor={colors.muted} accessibilityLabel="Project name" />
+              <Text style={styles.summaryText}>Gym (optional)</Text>
+              <TextInput style={styles.projectInput} value={gymName} onChangeText={setGymName}
+                maxLength={80} editable={!composerBusy} placeholder="Gym name"
+                placeholderTextColor={colors.muted} accessibilityLabel="Gym name" />
+              <Pressable style={styles.secondaryActionButton} disabled={composerBusy} onPress={saveProjectDetails}>
+                <Text style={styles.secondaryActionText}>{finishingSession ? "Saving..." : "Save details"}</Text>
+              </Pressable>
+              <Pressable style={styles.secondaryActionButton} disabled={composerBusy} onPress={() => setEditingProject(false)}>
+                <Text style={styles.secondaryActionText}>Cancel</Text>
+              </Pressable>
+            </View>
+          ) : null}
+          {!session.ended_at && !editingProject ? (
+            <View style={styles.projectActions}>
+              <Pressable style={[styles.secondaryActionButton, styles.projectAction]} disabled={composerBusy} onPress={() => confirmCloseProject("sent")}>
+                <Text style={styles.secondaryActionText}>Mark sent</Text>
+              </Pressable>
+              <Pressable style={[styles.secondaryActionButton, styles.projectAction]} disabled={composerBusy} onPress={() => confirmCloseProject("archived")}>
+                <Text style={styles.secondaryActionText}>Archive</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
           <View style={styles.focusCard}>
             <View style={styles.focusHeaderRow}>
-              <Text style={styles.eyebrow}>COACHING FOCUS</Text>
+              <Text style={styles.eyebrow}>CLIMBER COACHING FOCUS</Text>
               <View style={styles.liveDot} />
             </View>
 
@@ -603,18 +702,26 @@ export default function SessionScreen() {
 
           {session.session_summary ? (
             <View style={styles.summaryCard}>
-              <Text style={styles.eyebrow}>SESSION SUMMARY</Text>
+              <Text style={styles.eyebrow}>PROJECT SUMMARY</Text>
               <Text style={styles.summaryText}>{session.session_summary}</Text>
             </View>
           ) : null}
 
           {session.next_session_focus ? (
             <View style={styles.summaryCard}>
-              <Text style={styles.eyebrow}>NEXT SESSION FOCUS</Text>
+              <Text style={styles.eyebrow}>NEXT CLIMBING FOCUS</Text>
               <Text style={styles.summaryText}>
                 {session.next_session_focus}
               </Text>
             </View>
+          ) : null}
+
+          {session.ended_at && (!session.session_summary || !session.next_session_focus) && messages.length > 0 ? (
+            <Pressable style={styles.secondaryActionButton} disabled={composerBusy} onPress={finishCurrentSession}>
+              <Text style={styles.secondaryActionText}>
+                {finishingSession ? "Generating..." : "Generate AI project summary · 1 credit"}
+              </Text>
+            </Pressable>
           ) : null}
 
           <View style={styles.conversationSection}>
@@ -660,7 +767,18 @@ export default function SessionScreen() {
 
                     {message.attachment?.signedUrl ? (
                       message.attachment.media_type === "video" ? (
-                        <MessageVideo uri={message.attachment.signedUrl} />
+                        previewVideoId === message.id ? (
+                          <View>
+                            <MessageVideo uri={message.attachment.signedUrl} />
+                            <Pressable onPress={() => setPreviewVideoId(null)}>
+                              <Text style={styles.projectEditText}>Close video</Text>
+                            </Pressable>
+                          </View>
+                        ) : (
+                          <Pressable onPress={() => setPreviewVideoId(message.id)} style={styles.secondaryActionButton}>
+                            <Text style={styles.secondaryActionText}>Play attempt video</Text>
+                          </Pressable>
+                        )
                       ) : (
                         <Image
                           source={{ uri: message.attachment.signedUrl }}
@@ -739,6 +857,7 @@ export default function SessionScreen() {
                   ]}
                   disabled={composerBusy}
                   onPress={async () => {
+                    setPreviewVideoId(null);
                     if (await requestAttemptCamera()) setCameraOpen(true);
                   }}
                 >
@@ -818,25 +937,11 @@ export default function SessionScreen() {
                   onPress={() => router.push("/capture")}
                 >
                   <Text style={styles.secondaryActionText}>
-                    Start a different problem
+                    Start a different project
                   </Text>
                 </Pressable>
 
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.finishButton,
-                    pressed && styles.finishButtonPressed,
-                    composerBusy && styles.finishButtonDisabled,
-                  ]}
-                  onPress={finishCurrentSession}
-                  disabled={composerBusy}
-                >
-                  <Text style={styles.finishButtonText}>
-                    {finishingSession
-                      ? "Finishing session..."
-                      : "Finish problem · 1 credit"}
-                  </Text>
-                </Pressable>
+
               </>
             ) : null}
           </View>
@@ -909,11 +1014,11 @@ export default function SessionScreen() {
             accessible
             accessibilityRole="alert"
             accessibilityViewIsModal
-            accessibilityLabel="Delete this session?"
+            accessibilityLabel="Delete this project?"
           >
-            <Text style={styles.modalHeading}>Delete this session?</Text>
+            <Text style={styles.modalHeading}>Delete this project?</Text>
             <Text style={styles.modalBody}>
-              This permanently deletes this session, its coaching conversation,
+              This permanently deletes this project, its coaching conversation,
               analyses, and photos/videos. Your ongoing coaching progress will
               be kept.
             </Text>
@@ -956,6 +1061,10 @@ export default function SessionScreen() {
 }
 
 const styles = StyleSheet.create({
+  projectActions: { flexDirection: "row", gap: spacing.sm },
+  projectAction: { flex: 1 },
+  projectEditText: { color: colors.accent, fontFamily: fonts.sansMedium, fontSize: 13, paddingVertical: spacing.sm },
+  projectInput: { borderWidth: 1, borderColor: colors.line, color: colors.foreground, borderRadius: radii.md, padding: spacing.md, fontFamily: fonts.sans, fontSize: 14 },
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,
@@ -1047,8 +1156,9 @@ const styles = StyleSheet.create({
   },
   statusRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
-    gap: spacing.md,
+    gap: spacing.sm,
   },
   statusPill: {
     borderRadius: radii.pill,

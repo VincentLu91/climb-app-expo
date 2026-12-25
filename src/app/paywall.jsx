@@ -19,7 +19,7 @@ const creditCosts = [
   { label: "Text-only coach chat", cost: "Free" },
   { label: "Photo analysis", cost: "1 credit" },
   { label: "Video attempt", cost: "2 credits" },
-  { label: "Finish problem", cost: "1 credit" },
+  { label: "AI project summary", cost: "1 credit" },
 ];
 
 export default function PaywallScreen() {

@@ -23,6 +23,8 @@ import { useAuth } from "../context/AuthContext";
 import { analyzeClimbingAttempt, analyzeClimbingPhoto } from "../lib/coaching";
 
 import { uploadClimbingAttempt, uploadClimbingPhoto } from "../lib/media";
+import { capturePostHogEvent } from "../lib/posthog";
+import { createProject } from "../lib/sessions";
 import { takeWallPhoto } from "../lib/wall-photo";
 import { colors, fonts, radii, spacing } from "../theme/tokens";
 
@@ -58,6 +60,9 @@ export default function CaptureScreen() {
   const [selectedVideo, setSelectedVideo] = useState(null);
   const [selectedPhoto, setSelectedPhoto] = useState(null);
   const [routeDescription, setRouteDescription] = useState("");
+  const [projectName, setProjectName] = useState("");
+  const [gymName, setGymName] = useState("");
+  const [creatingProject, setCreatingProject] = useState(false);
   const [takingPhoto, setTakingPhoto] = useState(false);
   const takingPhotoRef = useRef(false);
   const [uploading, setUploading] = useState(false);
@@ -69,7 +74,7 @@ export default function CaptureScreen() {
   const sessionId = photoSessionId ?? (
     Array.isArray(params.sessionId) ? params.sessionId[0] : params.sessionId
   ) ?? null;
-  const busy = uploading || analyzingPhoto || takingPhoto;
+  const busy = uploading || analyzingPhoto || takingPhoto || creatingProject;
   const submitting = useRef(false);
 
   async function pickVideo() {
@@ -143,6 +148,8 @@ export default function CaptureScreen() {
         photo: selectedPhoto,
         sessionId,
         messageText: routeDescription.trim(),
+        projectName,
+        gymName,
       });
 
       setPhotoSessionId(uploadResult.sessionId);
@@ -183,6 +190,22 @@ export default function CaptureScreen() {
     if (await requestAttemptCamera()) setCameraOpen(true);
   }
 
+  async function startWithoutMedia() {
+    if (busy || submitting.current) return;
+    submitting.current = true;
+    setCreatingProject(true);
+    try {
+      const id = await createProject(user.id, projectName, gymName);
+      capturePostHogEvent("climbing_session_started", { session_id: id });
+      router.replace(`/session/${id}`);
+    } catch (error) {
+      Alert.alert("Could not start project", error?.message || "Please try again.");
+    } finally {
+      submitting.current = false;
+      setCreatingProject(false);
+    }
+  }
+
   async function uploadAttempt() {
     if (!selectedVideo?.uri || submitting.current) {
       return;
@@ -198,8 +221,11 @@ export default function CaptureScreen() {
         userId: user.id,
         video: selectedVideo,
         sessionId,
+        projectName,
+        gymName,
       });
 
+      setPhotoSessionId(uploadResult.sessionId);
       const analysisResult = await analyzeClimbingAttempt({
         userId: user.id,
         sessionId: uploadResult.sessionId,
@@ -247,7 +273,7 @@ export default function CaptureScreen() {
         uploadResult
           ? [
               {
-                text: "View session",
+                text: "View project",
                 onPress: () =>
                   router.replace(`/session/${uploadResult.sessionId}`),
               },
@@ -280,7 +306,7 @@ export default function CaptureScreen() {
           }
         >
           <Text style={styles.backButtonText}>
-            {sessionId ? "‹ Session" : "‹ Back"}
+            {sessionId ? "‹ Project" : "‹ Back"}
           </Text>
         </Pressable>
 
@@ -299,13 +325,48 @@ export default function CaptureScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.introSection}>
-          <Text style={styles.eyebrow}>START A SESSION</Text>
+          <Text style={styles.eyebrow}>{sessionId ? "PROJECT MEDIA" : "NEW PROJECT"}</Text>
           <Text style={styles.headline}>Show your coach the problem.</Text>
           <Text style={styles.supportingCopy}>
             Record or choose an attempt. You can also analyze a wall photo
             first to save it with this problem.
           </Text>
         </View>
+
+        {!sessionId ? (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Project details</Text>
+            <Text style={styles.cardDescription}>Project name (optional)</Text>
+            <TextInput
+              accessibilityLabel="Project name"
+              style={[styles.routeInput, styles.projectDetailsInput]}
+              placeholder="e.g. Red V3 – left overhang"
+              placeholderTextColor={colors.muted}
+              value={projectName}
+              onChangeText={setProjectName}
+              maxLength={80}
+              editable={!busy}
+            />
+            <Text style={styles.cardDescription}>Gym (optional)</Text>
+            <TextInput
+              accessibilityLabel="Gym name"
+              style={[styles.routeInput, styles.projectDetailsInput]}
+              placeholder="e.g. My climbing gym"
+              placeholderTextColor={colors.muted}
+              value={gymName}
+              onChangeText={setGymName}
+              maxLength={80}
+              editable={!busy}
+            />
+            {!selectedPhoto && !selectedVideo ? (
+              <Pressable style={styles.secondaryButton} onPress={startWithoutMedia} disabled={busy}>
+                <Text style={styles.secondaryButtonText}>
+                  {creatingProject ? "Starting..." : "Start with text instead"}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
 
         <View style={styles.card}>
           <View style={styles.cardHeaderRow}>
@@ -327,7 +388,7 @@ export default function CaptureScreen() {
 
           <Text style={styles.cardDescription}>
             {photoSessionId
-              ? "Photo saved. Your next video will join this session."
+              ? "Photo saved. Your next video will join this project."
               : "Optional. Analyze a photo to save it with this problem."}
           </Text>
 
@@ -536,6 +597,7 @@ export default function CaptureScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  projectDetailsInput: { minHeight: 44, textAlignVertical: "center" },
   routeInput: {
     borderWidth: 1,
     borderColor: colors.line,

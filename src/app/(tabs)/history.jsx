@@ -1,7 +1,11 @@
+import { Ionicons } from "@expo/vector-icons";
+import { Image } from "expo-image";
+import { useVideoPlayer, VideoView } from "expo-video";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
 import {
   ActivityIndicator,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -13,6 +17,19 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useAuth } from "../../context/AuthContext";
 import { getSessions } from "../../lib/sessions";
+import { projectStatus, projectStatusLabel } from "../../lib/projects";
+
+const filters = [
+  ["all", "All"],
+  ["active", "In progress"],
+  ["sent", "Sent"],
+  ["archived", "Archived"],
+];
+
+function FirstVideo({ uri }) {
+  const player = useVideoPlayer({ uri });
+  return <VideoView player={player} nativeControls contentFit="contain" style={styles.videoPreview} />;
+}
 import { colors, fonts, radii, spacing } from "../../theme/tokens";
 
 function formatSessionDate(startedAt) {
@@ -35,6 +52,8 @@ export default function HistoryTab() {
   const [sessions, setSessions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState("");
+  const [filter, setFilter] = useState("all");
+  const [previewUrl, setPreviewUrl] = useState(null);
 
   const loadSessions = useCallback(async () => {
     if (!user?.id) {
@@ -46,7 +65,7 @@ export default function HistoryTab() {
       setSessions(data);
       setErrorMessage("");
     } catch (error) {
-      setErrorMessage(error?.message ?? "Could not load sessions.");
+      setErrorMessage(error?.message ?? "Could not load projects.");
     } finally {
       setLoading(false);
     }
@@ -55,8 +74,13 @@ export default function HistoryTab() {
   useFocusEffect(
     useCallback(() => {
       loadSessions();
+      return () => setPreviewUrl(null);
     }, [loadSessions]),
   );
+
+  const visibleProjects = sessions
+    .filter((project) => filter === "all" || projectStatus(project) === filter)
+    .sort((a, b) => Number(Boolean(a.ended_at)) - Number(Boolean(b.ended_at)));
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top"]}>
@@ -71,13 +95,31 @@ export default function HistoryTab() {
         <View style={styles.hero}>
           <Text style={styles.eyebrow}>YOUR COACHING LOG</Text>
 
-          <Text style={styles.headline}>All problems</Text>
+          <Text style={styles.headline}>My projects</Text>
 
           {!loading && !errorMessage ? (
             <Text style={styles.count}>
-              {sessions.length} {sessions.length === 1 ? "session" : "sessions"}
+              {sessions.length} {sessions.length === 1 ? "project" : "projects"}
             </Text>
           ) : null}
+        </View>
+
+        <Pressable style={styles.newProject} onPress={() => router.push("/capture")}>
+          <Text style={styles.newProjectText}>+ New project</Text>
+        </Pressable>
+
+        <View style={styles.filterRow}>
+          {filters.map(([value, label]) => (
+            <Pressable
+              key={value}
+              accessibilityRole="button"
+              accessibilityState={{ selected: filter === value }}
+              style={[styles.filter, filter === value && styles.filterSelected]}
+              onPress={() => setFilter(value)}
+            >
+              <Text style={[styles.filterText, filter === value && styles.filterTextSelected]}>{label}</Text>
+            </Pressable>
+          ))}
         </View>
 
         {loading ? (
@@ -92,78 +134,93 @@ export default function HistoryTab() {
           </View>
         ) : null}
 
-        {!loading && !errorMessage && sessions.length === 0 ? (
+        {!loading && !errorMessage && visibleProjects.length === 0 ? (
           <View style={styles.emptyPanel}>
-            <Text style={styles.emptyTitle}>No climbing history yet.</Text>
+            <Text style={styles.emptyTitle}>No projects here yet.</Text>
             <Text style={styles.emptySubtitle}>
-              Your first completed session will appear here.
+              Start a project, or choose another filter.
             </Text>
           </View>
         ) : null}
 
         {!loading && !errorMessage
-          ? sessions.map((session) => (
-              <Pressable
-                key={session.id}
-                style={({ pressed }) => [
-                  styles.card,
-                  pressed && styles.cardPressed,
-                ]}
-                onPress={() => router.push(`/session/${session.id}`)}
-              >
-                <View style={styles.cardTopRow}>
-                  <Text style={styles.cardDate}>
-                    {formatSessionDate(session.started_at)}
-                  </Text>
-
-                  <View
-                    style={[
-                      styles.statusPill,
-                      session.ended_at
-                        ? styles.statusPillFinished
-                        : styles.statusPillProgress,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.statusPillText,
-                        session.ended_at
-                          ? styles.statusPillTextFinished
-                          : styles.statusPillTextProgress,
-                      ]}
-                    >
-                      {session.ended_at ? "Finished" : "In progress"}
-                    </Text>
+          ? visibleProjects.map((session) => (
+              <View key={session.id} style={styles.card}>
+                <Pressable
+                  onPress={() => router.push(`/session/${session.id}`)}
+                  accessibilityRole="button"
+                >
+                  <View style={styles.cardTopRow}>
+                    <Text style={styles.cardDate}>Started {formatSessionDate(session.started_at)}</Text>
+                    <View style={[styles.statusPill, session.project_outcome === "sent"
+                      ? styles.statusPillFinished : styles.statusPillProgress]}>
+                      <Text style={[styles.statusPillText, session.project_outcome === "sent"
+                        ? styles.statusPillTextFinished : styles.statusPillTextProgress]}>
+                        {projectStatusLabel(session)}
+                      </Text>
+                    </View>
                   </View>
-                </View>
-
-                <View style={styles.cardBodyRow}>
-                  <View style={styles.cardBody}>
-                    <Text style={styles.cardSummary} numberOfLines={3}>
-                      {session.session_summary ?? "Climbing session"}
-                    </Text>
-
-                    {session.next_session_focus ? (
-                      <View style={styles.focusBlock}>
-                        <Text style={styles.focusLabel}>NEXT FOCUS</Text>
-                        <Text style={styles.focusText} numberOfLines={3}>
-                          {session.next_session_focus}
-                        </Text>
+                  <View style={[styles.cardBodyRow, styles.cardMediaRow]}>
+                    {session.cover?.media_type === "image" && session.cover.signedUrl ? (
+                      <Image source={session.cover.signedUrl} style={styles.cover} contentFit="cover" />
+                    ) : (
+                      <View style={[styles.cover, styles.coverPlaceholder]}>
+                        <Ionicons
+                          name={session.cover?.media_type === "video" ? "videocam-outline" : "image-outline"}
+                          size={24}
+                          color={colors.muted}
+                        />
                       </View>
-                    ) : null}
+                    )}
+                    <View style={styles.cardBody}>
+                      <Text style={styles.cardSummary} numberOfLines={2}>
+                        {session.project_name || "Untitled project"}
+                      </Text>
+                      {session.gym_name ? <Text style={styles.focusText} numberOfLines={1}>{session.gym_name}</Text> : null}
+                      <Text style={styles.cardDate}>{session.attemptCount} {session.attemptCount === 1 ? "attempt" : "attempts"}</Text>
+                      {session.session_summary ? <Text style={styles.focusText} numberOfLines={2}>{session.session_summary}</Text> : null}
+                    </View>
+                    <Text style={styles.cardArrow}>›</Text>
                   </View>
-
-                  <Text style={styles.cardArrow}>›</Text>
-                </View>
-              </Pressable>
+                </Pressable>
+                {session.cover?.media_type === "video" && session.cover.signedUrl ? (
+                  <Pressable accessibilityRole="button" style={styles.previewLink} onPress={() => setPreviewUrl(session.cover.signedUrl)}>
+                    <Text style={styles.previewText}>Preview first video</Text>
+                  </Pressable>
+                ) : null}
+              </View>
             ))
           : null}
       </ScrollView>
+      {previewUrl ? (
+        <Modal visible onRequestClose={() => setPreviewUrl(null)} animationType="fade">
+          <SafeAreaView style={[styles.safeArea, styles.previewModal]}>
+            <Pressable style={styles.newProject} onPress={() => setPreviewUrl(null)}>
+              <Text style={styles.newProjectText}>Close preview</Text>
+            </Pressable>
+            <FirstVideo uri={previewUrl} />
+          </SafeAreaView>
+        </Modal>
+      ) : null}
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  newProject: { borderWidth: 1, borderColor: colors.accent, padding: spacing.md, borderRadius: radii.md, alignItems: "center" },
+  newProjectText: { color: colors.accent, fontFamily: fonts.sansSemiBold, fontSize: 15 },
+  filterRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  filter: { paddingVertical: spacing.sm, paddingHorizontal: spacing.md, borderWidth: 1, borderColor: colors.line, borderRadius: radii.pill },
+  filterSelected: { borderColor: colors.accent, backgroundColor: colors.accent },
+  filterText: { color: colors.muted, fontFamily: fonts.sansMedium, fontSize: 12 },
+  filterTextSelected: { color: colors.accentInk },
+  cover: { width: 76, height: 76, borderRadius: radii.md, backgroundColor: colors.panelSoft },
+  coverPlaceholder: { alignItems: "center", justifyContent: "center" },
+  cardMediaRow: { marginTop: spacing.md },
+  previewLink: { alignSelf: "flex-start", paddingVertical: spacing.sm },
+  previewText: { fontFamily: fonts.sansMedium, color: colors.accent, fontSize: 13 },
+  previewModal: { padding: spacing.lg, justifyContent: "center", gap: spacing.lg },
+  videoPreview: { width: "100%", height: 360, backgroundColor: colors.panel },
   safeArea: {
     flex: 1,
     backgroundColor: colors.background,

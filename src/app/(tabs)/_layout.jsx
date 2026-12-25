@@ -81,7 +81,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="history"
         options={{
-          title: "History",
+          title: "Projects",
         }}
       />
 
