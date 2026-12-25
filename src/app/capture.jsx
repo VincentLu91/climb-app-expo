@@ -171,6 +171,12 @@ export default function CaptureScreen() {
       Alert.alert(
         "Photo analysis complete",
         analysisResult.analysisText ?? "Your wall photo was analyzed.",
+        [
+          {
+            text: "OK",
+            onPress: () => router.replace(`/session/${uploadResult.sessionId}`),
+          },
+        ],
       );
     } catch (error) {
       if (error.code === "INSUFFICIENT_CREDITS") {
